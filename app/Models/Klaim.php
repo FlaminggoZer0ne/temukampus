@@ -20,6 +20,7 @@ class Klaim extends Model
     public function laporan()  { return $this->belongsTo(Laporan::class); }
     public function user()     { return $this->belongsTo(User::class); }
     public function petugas()  { return $this->belongsTo(User::class, 'diverifikasi_oleh'); }
+    public function serahTerima() { return $this->hasOne(SerahTerima::class); }
 
     public function getFotoBuktiUrlAttribute(): ?string
     {

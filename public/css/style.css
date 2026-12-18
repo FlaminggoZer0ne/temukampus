@@ -278,6 +278,10 @@ textarea.form-control { min-height: 110px; resize: vertical; }
 }
 .tk-item .tk-photo { height: 150px; border-radius: 0; }
 .tk-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Miniatur foto di tabel (mis. riwayat serah-terima), klik untuk membuka ukuran penuh */
+.tk-thumb { display: inline-block; width: 48px; height: 48px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--gray-tint); }
+.tk-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.tk-thumb:hover { border-color: var(--orange); }
 .tk-item-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px 16px; }
 .tk-item-body .nama { font: 600 16px/1.3 var(--font-display); }
 .tk-item-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 1.4; color: var(--text-muted); }

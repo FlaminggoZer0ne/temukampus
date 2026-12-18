@@ -45,6 +45,25 @@
                 <p class="mb-0" style="white-space: pre-line">{{ $laporan->deskripsi }}</p>
             </div>
 
+            @if ($laporan->relationLoaded('serahTerima') && $laporan->serahTerima)
+                @php $st = $laporan->serahTerima; @endphp
+                <div>
+                    <div class="tk-label mb-1">Log serah-terima</div>
+                    <div class="tk-data">
+                        <div><span>Diserahkan</span><b>{{ $st->diserahkan_pada->translatedFormat('j F Y, H.i') }} WIB</b></div>
+                        <div><span>Penerima</span><b>{{ $st->nama_penerima }}</b></div>
+                        <div><span>Petugas</span><b>{{ $st->petugas->nama ?? '—' }}</b></div>
+                        <div><span>Identitas dicek</span><b>{{ $st->identitas_dicek ? 'Ya' : 'Belum' }}</b></div>
+                        @if ($st->catatan)<div><span>Catatan</span><b>{{ $st->catatan }}</b></div>@endif
+                    </div>
+                    @if ($st->foto_url)
+                        <a href="{{ $st->foto_url }}" target="_blank" rel="noopener" class="d-block mt-2 tk-photo" style="height: 160px">
+                            <img src="{{ $st->foto_url }}" alt="Foto serah-terima {{ $laporan->nama_barang }}">
+                        </a>
+                    @endif
+                </div>
+            @endif
+
             <div class="mt-auto d-flex flex-wrap gap-2 pt-2">
                 @if ($bisaKlaim)
                     <a href="{{ route('klaim.create', $laporan) }}" class="tk-btn tk-btn-primary">Klaim barang ini</a>

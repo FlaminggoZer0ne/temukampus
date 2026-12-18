@@ -25,6 +25,7 @@ class Laporan extends Model
     public function kategori() { return $this->belongsTo(Kategori::class); }
     public function lokasi()   { return $this->belongsTo(Lokasi::class); }
     public function klaim()    { return $this->hasMany(Klaim::class); }
+    public function serahTerima() { return $this->hasOne(SerahTerima::class); }
 
     public function getFotoUrlAttribute(): ?string
     {

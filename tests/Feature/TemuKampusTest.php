@@ -52,7 +52,7 @@ class TemuKampusTest extends TestCase
                         '/admin/laporan', '/admin/laporan?status=aktif', '/laporan', '/laporan/1', '/profil',
                         '/api/statistik', '/api/laporan/search'],
             'petugas' => ['/dashboard', '/petugas/laporan', '/petugas/klaim', '/petugas/klaim?tab=disetujui',
-                          '/petugas/serah-terima', '/laporan', '/laporan/create', '/laporan/saya', '/api/statistik'],
+                          '/petugas/serah-terima', '/petugas/serah-terima?tab=riwayat', '/laporan', '/laporan/create', '/laporan/saya', '/api/statistik'],
             'mahasiswa' => ['/dashboard', '/laporan', '/laporan/create', '/laporan/saya', '/klaim', '/laporan/1',
                             '/profil', '/api/laporan/search?q=botol&jenis=temuan'],
         ];
@@ -125,7 +125,7 @@ class TemuKampusTest extends TestCase
         $k2 = Klaim::where('laporan_id', $lap->id)->latest('id')->first();
         $this->as('petugas')->patchJson("/api/klaim/{$k2->id}/status", ['status' => 'disetujui'])->assertOk();
         $this->as('petugas')->get('/petugas/serah-terima')->assertOk()->assertSee('Tas Biru');
-        $this->as('petugas')->patchJson("/api/laporan/{$lap->id}/status", ['status' => 'dikembalikan'])->assertOk();
+        $this->as('petugas')->postJson("/api/klaim/{$k2->id}/serah-terima", ['identitas_dicek' => '1'])->assertOk();
         $this->assertSame('dikembalikan', $lap->fresh()->status);
         $this->assertNotNull($k2->fresh()->diverifikasi_oleh);
     }

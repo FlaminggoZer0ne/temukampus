@@ -83,5 +83,7 @@ Route::middleware('auth')->group(function () use ($role) {
             ->middleware($role('petugas'))->name('api.laporan.status');
         Route::patch('/klaim/{klaim}/status', [VerifikasiController::class, 'updateStatusKlaim'])
             ->middleware($role('petugas'))->name('api.klaim.status');
+        Route::post('/klaim/{klaim}/serah-terima', [VerifikasiController::class, 'simpanSerahTerima'])
+            ->middleware($role('petugas'))->name('api.klaim.serahterima');
     });
 });

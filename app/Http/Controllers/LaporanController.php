@@ -69,6 +69,11 @@ class LaporanController extends Controller
         $laporan->load(['kategori', 'lokasi', 'user']);
         $user = auth()->user();
 
+        // Log serah-terima hanya untuk petugas dan admin.
+        if ($user->isPetugas() || $user->isAdmin()) {
+            $laporan->load('serahTerima.petugas');
+        }
+
         $sudahKlaim = $user->isMahasiswa()
             && $laporan->klaim()->where('user_id', $user->id)->whereIn('status', ['menunggu', 'disetujui'])->exists();
 
