@@ -102,7 +102,8 @@ Pembatasan dilakukan oleh `RoleMiddleware` di route dan dicek ulang di controlle
 - Dashboard antrean: laporan dan klaim yang menunggu
 - Memverifikasi (`aktif`) atau menolak (`ditolak`) laporan
 - Memverifikasi atau menolak klaim berdasarkan bukti kepemilikan, dengan catatan petugas
-- Serah-terima: menandai barang `dikembalikan` setelah klaim disetujui
+- Serah-terima: mencatat penyerahan barang ke log (cek KTM penerima, foto hasil serah-terima, catatan), lalu barang otomatis `dikembalikan`
+- Riwayat serah-terima: tab log semua penyerahan beserta foto, petugas, dan waktu
 - Mencatat barang temuan yang diserahkan langsung ke pos satpam (laporan langsung `aktif`)
 
 ### Mahasiswa
@@ -136,7 +137,7 @@ Pembatasan dilakukan oleh `RoleMiddleware` di route dan dicek ulang di controlle
 - Satu mahasiswa tidak bisa mengajukan klaim ganda selama klaim sebelumnya masih `menunggu` atau `disetujui`.
 - Bukti kepemilikan minimal 15 karakter.
 - Saat klaim diajukan, laporan menjadi `diklaim`. Bila klaim **ditolak** dan tidak ada klaim lain yang berjalan, laporan kembali `aktif`.
-- Status `dikembalikan` hanya bisa diberikan pada laporan yang sedang `diklaim`.
+- Status `dikembalikan` hanya bisa diberikan pada laporan yang sedang `diklaim`, dan hanya lewat form serah-terima agar tercatat di log (cek KTM penerima wajib, foto opsional).
 - Verifikasi laporan (`aktif` atau `ditolak`) hanya untuk laporan yang masih `menunggu`.
 
 ## 6. Alur Sistem
@@ -204,9 +205,12 @@ erDiagram
     USERS ||--o{ LAPORAN : membuat
     USERS ||--o{ KLAIM : mengajukan
     USERS ||--o{ KLAIM : memverifikasi
+    USERS ||--o{ SERAH_TERIMA : mencatat
     KATEGORI ||--o{ LAPORAN : mengelompokkan
     LOKASI ||--o{ LAPORAN : menandai
     LAPORAN ||--o{ KLAIM : memiliki
+    LAPORAN ||--o| SERAH_TERIMA : diserahkan
+    KLAIM ||--o| SERAH_TERIMA : berujung
 
     USERS {
         bigint id PK
@@ -249,6 +253,17 @@ erDiagram
         bigint diverifikasi_oleh FK
         text catatan_petugas
     }
+    SERAH_TERIMA {
+        bigint id PK
+        bigint klaim_id FK
+        bigint laporan_id FK
+        bigint petugas_id FK
+        string nama_penerima
+        boolean identitas_dicek
+        string foto
+        text catatan
+        timestamp diserahkan_pada
+    }
 ```
 
 ### Relasi
@@ -261,6 +276,9 @@ erDiagram
 | laporan → klaim | 1 : N | Satu laporan bisa diklaim beberapa kali (yang disetujui hanya satu) |
 | users → klaim | 1 : N | Mahasiswa yang mengajukan klaim |
 | users (petugas) → klaim | 1 : N | Petugas yang memverifikasi (`diverifikasi_oleh`) |
+| klaim → serah_terima | 1 : 0..1 | Satu klaim disetujui hanya punya satu catatan serah-terima |
+| laporan → serah_terima | 1 : 0..1 | Log penyerahan barang yang sudah dikembalikan |
+| users (petugas) → serah_terima | 1 : N | Petugas yang mencatat serah-terima (`petugas_id`) |
 
 ### Kamus Data
 
@@ -328,6 +346,21 @@ Migration `users` juga membuat tabel `password_reset_tokens` dan `sessions` (ses
 | catatan_petugas | TEXT, nullable | |
 | created_at, updated_at | TIMESTAMP | |
 
+**serah_terima** (log penyerahan barang)
+
+| Kolom | Tipe | Keterangan |
+|---|---|---|
+| id | BIGINT, PK, AI | |
+| klaim_id | BIGINT, FK → klaim.id, UNIQUE | Satu klaim hanya boleh dicatat sekali |
+| laporan_id | BIGINT, FK → laporan.id | |
+| petugas_id | BIGINT, FK → users.id, nullable | Petugas yang menyerahkan |
+| nama_penerima | VARCHAR(100) | Diambil otomatis dari nama pengklaim |
+| identitas_dicek | BOOLEAN | Wajib dicentang: KTM penerima sudah dicocokkan |
+| foto | VARCHAR(255), nullable | Foto serah-terima, path di `storage/app/public/serah-terima` |
+| catatan | TEXT, nullable | |
+| diserahkan_pada | TIMESTAMP | Waktu serah-terima |
+| created_at, updated_at | TIMESTAMP | |
+
 ### Relasi di Model Eloquent
 
 ```php
@@ -364,10 +397,10 @@ temuin-app/
 │   │   │       └── VerifikasiController.php  # verifikasi, serah-terima, PATCH status
 │   │   └── Middleware/
 │   │       └── RoleMiddleware.php
-│   ├── Models/                              # User, Kategori, Lokasi, Laporan, Klaim
+│   ├── Models/                              # User, Kategori, Lokasi, Laporan, Klaim, SerahTerima
 │   └── Providers/AppServiceProvider.php     # pagination Bootstrap 5, locale tanggal id
 ├── database/
-│   ├── migrations/                          # users, kategori, lokasi, laporan, klaim
+│   ├── migrations/                          # users, kategori, lokasi, laporan, klaim, serah_terima
 │   └── seeders/DatabaseSeeder.php           # akun demo + data contoh
 ├── public/
 │   ├── css/style.css
@@ -387,7 +420,7 @@ temuin-app/
 │   ├── petugas/        (laporan, klaim, serahterima)
 │   └── beranda.blade.php
 ├── routes/web.php
-└── tests/Feature/TemuKampusTest.php
+└── tests/Feature/            # TemuKampusTest, HttpsProxyTest, SeederTest, SerahTerimaTest
 ```
 
 ## 10. Routing
@@ -436,8 +469,9 @@ Semua endpoint ada di bawah middleware `auth`. Request `PATCH` mengirim header `
 |---|---|---|---|
 | GET | `/api/laporan/search?q=&kategori=&lokasi=&jenis=&status=` | Semua (login) | Live search barang (maks. 20 hasil) |
 | GET | `/api/statistik` | Admin, Petugas | Data grafik dashboard |
-| PATCH | `/api/laporan/{id}/status` | Petugas | Verifikasi laporan atau serah-terima |
+| PATCH | `/api/laporan/{id}/status` | Petugas | Verifikasi laporan (`aktif` / `ditolak`) |
 | PATCH | `/api/klaim/{id}/status` | Petugas | Setujui atau tolak klaim |
+| POST | `/api/klaim/{id}/serah-terima` | Petugas | Catat serah-terima ke log (multipart, foto opsional) |
 
 ### Live search
 
@@ -456,14 +490,31 @@ Semua endpoint ada di bawah middleware `auth`. Request `PATCH` mengirim header `
 
 ### Update status laporan
 
-Body: `status` ∈ `aktif`, `ditolak`, `dikembalikan`.
+Body: `status` ∈ `aktif`, `ditolak`.
 
 ```json
 { "success": true, "id": 12, "status": "aktif" }
 ```
-Gagal (HTTP 422) bila transisi tidak sah, misalnya memverifikasi laporan yang sudah diproses atau mengembalikan barang yang belum diklaim:
+Gagal (HTTP 422) bila transisi tidak sah, misalnya memverifikasi laporan yang sudah diproses:
 ```json
 { "success": false, "message": "Laporan ini sudah diproses." }
+```
+Status `dikembalikan` tidak bisa diberikan lewat endpoint ini (HTTP 422). Penyerahan barang harus lewat endpoint serah-terima di bawah agar tercatat di log.
+
+### Catat serah-terima
+
+`POST /api/klaim/{id}/serah-terima` dengan `multipart/form-data`:
+
+| Field | Aturan |
+|---|---|
+| `identitas_dicek` | Wajib dicentang (KTM penerima sudah dicocokkan) |
+| `foto` | Opsional, `jpg/jpeg/png/webp`, maks. 2 MB |
+| `catatan` | Opsional, maks. 500 karakter |
+
+Syarat: klaim berstatus `disetujui`, laporan berstatus `diklaim`, dan serah-terimanya belum pernah dicatat. Hasilnya satu baris di tabel `serah_terima` dan status laporan menjadi `dikembalikan`.
+
+```json
+{ "success": true, "id": 1, "laporan_status": "dikembalikan", "foto_url": "https://…/storage/serah-terima/abc.jpg" }
 ```
 
 ### Update status klaim
@@ -502,7 +553,7 @@ Body: `status` ∈ `disetujui`, `ditolak`; opsional `catatan_petugas` (maks. 500
 | Form Klaim | `/laporan/{id}/klaim` | Mahasiswa | Bukti kepemilikan + foto |
 | Verifikasi Laporan | `/petugas/laporan` | Petugas | Tabel laporan `menunggu` + Setujui/Tolak (AJAX) |
 | Verifikasi Klaim | `/petugas/klaim` | Petugas | Tab status, tabel klaim, panel detail, Setujui/Tolak (AJAX) |
-| Serah-terima | `/petugas/serah-terima` | Petugas | Klaim disetujui + tombol "Tandai dikembalikan" (AJAX) |
+| Serah-terima | `/petugas/serah-terima` | Petugas | Tab Menunggu: klaim disetujui + modal "Serahkan" (cek KTM, foto, catatan, AJAX). Tab Riwayat: log serah-terima dengan foto |
 | Kelola User | `/admin/users` | Admin | Tabel, filter role, modal tambah/ubah |
 | Kelola Kategori / Lokasi | `/admin/kategori`, `/admin/lokasi` | Admin | Tabel CRUD + modal tambah/ubah |
 | Semua Laporan | `/admin/laporan` | Admin | Tabel dengan filter status, pagination, hapus |
@@ -611,7 +662,7 @@ Seeder aman dijalankan ulang (dilewati bila data demo sudah ada). Di server, isi
 
 ## 16. Pengujian
 
-Feature test ada di `tests/Feature/TemuKampusTest.php` (9 test, fungsionalitas), `tests/Feature/HttpsProxyTest.php` (5 test, HTTPS di belakang proxy), dan `tests/Feature/SeederTest.php` (3 test, seeder). Test memakai SQLite in-memory (lihat `phpunit.xml`), jadi tidak menyentuh database MySQL dan membutuhkan ekstensi `pdo_sqlite`.
+Feature test ada di `tests/Feature/TemuKampusTest.php` (9 test, fungsionalitas), `tests/Feature/HttpsProxyTest.php` (5 test, HTTPS di belakang proxy), `tests/Feature/SeederTest.php` (3 test, seeder), dan `tests/Feature/SerahTerimaTest.php` (7 test, log serah-terima dan foto). Test memakai SQLite in-memory (lihat `phpunit.xml`), jadi tidak menyentuh database MySQL dan membutuhkan ekstensi `pdo_sqlite`.
 
 ```bash
 php artisan test

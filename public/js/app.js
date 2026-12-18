@@ -118,6 +118,45 @@ $(function () {
             .fail((x) => { window.alert(pesanError(x)); $tr.find('button').prop('disabled', false); });
     });
 
+    /* ---------- Serah-terima: modal + unggah foto (multipart) ---------- */
+    const $modalSerah = $('#modalSerah');
+    if ($modalSerah.length) {
+        const $form = $('#formSerah'), $err = $('#st-error');
+        let $baris = null;
+
+        $modalSerah.on('show.bs.modal', function (ev) {
+            const $b = $(ev.relatedTarget);
+            $baris = $b.closest('tr');
+            $form.data('url', $b.data('url'));
+            $form[0].reset();
+            $('#st-preview').hide().removeAttr('src');
+            $err.addClass('d-none').text('');
+            $('#st-barang').text($b.data('barang'));
+            $('#st-penerima').text($b.data('penerima'));
+            $('#st-nim').text($b.data('nim') || '-');
+        });
+
+        $form.on('submit', function (e) {
+            e.preventDefault();
+            const $simpan = $('#st-simpan').prop('disabled', true).text('Menyimpan…');
+            $err.addClass('d-none').text('');
+
+            $.ajax({ url: $form.data('url'), type: 'POST', data: new FormData(this), processData: false, contentType: false })
+                .done(() => {
+                    bootstrap.Modal.getInstance($modalSerah[0]).hide();
+                    hapusBaris($baris, 'Tidak ada barang yang menunggu serah-terima.');
+                    $('#tab-menunggu-count').text(Math.max(0, +$('#tab-menunggu-count').text() - 1));
+                    $('#tab-riwayat-count').text(+$('#tab-riwayat-count').text() + 1);
+                })
+                .fail((x) => {
+                    const errs = x.responseJSON && x.responseJSON.errors;
+                    const pesan = errs ? Object.values(errs)[0][0] : pesanError(x);
+                    $err.text(pesan).removeClass('d-none');
+                })
+                .always(() => $simpan.prop('disabled', false).text('Simpan serah-terima'));
+        });
+    }
+
     /* ---------- Verifikasi klaim: pilih baris -> panel detail ---------- */
     const $detail = $('#detail-klaim');
     if ($detail.length) {

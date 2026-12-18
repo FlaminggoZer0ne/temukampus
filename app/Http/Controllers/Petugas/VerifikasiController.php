@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Petugas;
 use App\Http\Controllers\Controller;
 use App\Models\Klaim;
 use App\Models\Laporan;
+use App\Models\SerahTerima;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class VerifikasiController extends Controller
 {
@@ -31,15 +33,85 @@ class VerifikasiController extends Controller
         return view('petugas.klaim', compact('klaim', 'tab', 'hitung'));
     }
 
-    /** Klaim disetujui yang barangnya belum diserahkan. */
-    public function serahTerima()
+    /**
+     * Halaman serah-terima. Tab "menunggu": klaim disetujui yang barangnya belum diserahkan.
+     * Tab "riwayat": log semua serah-terima yang sudah dicatat.
+     */
+    public function serahTerima(Request $request)
     {
-        $klaim = Klaim::with(['laporan.lokasi', 'user'])
-            ->where('status', 'disetujui')
-            ->whereHas('laporan', fn ($q) => $q->where('status', 'diklaim'))
-            ->latest()->get();
+        $tab = $request->tab === 'riwayat' ? 'riwayat' : 'menunggu';
 
-        return view('petugas.serahterima', compact('klaim'));
+        $klaim = collect();
+        $riwayat = collect();
+
+        if ($tab === 'menunggu') {
+            $klaim = Klaim::with(['laporan.lokasi', 'user'])
+                ->where('status', 'disetujui')
+                ->whereHas('laporan', fn ($q) => $q->where('status', 'diklaim'))
+                ->whereDoesntHave('serahTerima')
+                ->latest()->get();
+        } else {
+            $riwayat = SerahTerima::with(['laporan.lokasi', 'klaim.user', 'petugas'])
+                ->latest('diserahkan_pada')->latest('id')->get();
+        }
+
+        $jumlahMenunggu = $tab === 'menunggu'
+            ? $klaim->count()
+            : Klaim::where('status', 'disetujui')->whereDoesntHave('serahTerima')
+                ->whereHas('laporan', fn ($q) => $q->where('status', 'diklaim'))->count();
+        $jumlahRiwayat = $tab === 'riwayat' ? $riwayat->count() : SerahTerima::count();
+
+        return view('petugas.serahterima', compact('tab', 'klaim', 'riwayat', 'jumlahMenunggu', 'jumlahRiwayat'));
+    }
+
+    /**
+     * POST /api/klaim/{klaim}/serah-terima (multipart)
+     * Mencatat serah-terima ke dalam log, menyimpan foto bukti (opsional),
+     * lalu mengubah status laporan menjadi `dikembalikan`.
+     */
+    public function simpanSerahTerima(Request $request, Klaim $klaim)
+    {
+        $data = $request->validate([
+            'identitas_dicek' => ['accepted'],
+            'foto'            => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:2048'],
+            'catatan'         => ['nullable', 'string', 'max:500'],
+        ], [
+            'identitas_dicek.accepted' => 'Cocokkan identitas penerima (KTM) lebih dulu, lalu centang kotak ini.',
+        ]);
+
+        $laporan = $klaim->laporan;
+
+        if ($klaim->status !== 'disetujui' || $laporan->status !== 'diklaim') {
+            return response()->json(['success' => false, 'message' => 'Barang belum punya klaim yang disetujui.'], 422);
+        }
+        if ($klaim->serahTerima()->exists()) {
+            return response()->json(['success' => false, 'message' => 'Serah-terima barang ini sudah dicatat.'], 422);
+        }
+
+        $foto = $request->hasFile('foto') ? $request->file('foto')->store('serah-terima', 'public') : null;
+
+        $log = DB::transaction(function () use ($klaim, $laporan, $request, $data, $foto) {
+            $log = SerahTerima::create([
+                'klaim_id'        => $klaim->id,
+                'laporan_id'      => $laporan->id,
+                'petugas_id'      => $request->user()->id,
+                'nama_penerima'   => $klaim->user->nama,
+                'identitas_dicek' => true,
+                'foto'            => $foto,
+                'catatan'         => $data['catatan'] ?? null,
+                'diserahkan_pada' => now(),
+            ]);
+            $laporan->update(['status' => 'dikembalikan']);
+
+            return $log;
+        });
+
+        return response()->json([
+            'success'        => true,
+            'id'             => $log->id,
+            'laporan_status' => 'dikembalikan',
+            'foto_url'       => $log->foto_url,
+        ]);
     }
 
     /** PATCH /api/laporan/{laporan}/status */
@@ -47,9 +119,12 @@ class VerifikasiController extends Controller
     {
         $data = $request->validate(['status' => ['required', 'in:aktif,ditolak,dikembalikan']]);
 
-        // Serah-terima hanya sah untuk laporan yang sedang diklaim.
-        if ($data['status'] === 'dikembalikan' && $laporan->status !== 'diklaim') {
-            return response()->json(['success' => false, 'message' => 'Barang belum punya klaim yang disetujui.'], 422);
+        // Serah-terima harus lewat form serah-terima agar tercatat di log.
+        if ($data['status'] === 'dikembalikan') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gunakan form serah-terima agar penyerahan barang tercatat di log.',
+            ], 422);
         }
         // Verifikasi hanya untuk laporan yang masih menunggu.
         if (in_array($data['status'], ['aktif', 'ditolak']) && $laporan->status !== 'menunggu') {
